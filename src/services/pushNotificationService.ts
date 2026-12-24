@@ -8,7 +8,7 @@ import { getFunctions, httpsCallable } from 'firebase/functions';
  */
 export const requestAndSavePushToken = async (userId: string): Promise<boolean> => {
   try {
-    if (!('Notification' in window)) {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
       return false;
     }
 
@@ -27,19 +27,36 @@ export const requestAndSavePushToken = async (userId: string): Promise<boolean> 
       registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js');
     }
 
+    const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY?.trim();
+    if (!vapidKey) {
+      console.error('[pushNotification] Fehlender oder leerer VITE_FIREBASE_VAPID_KEY.');
+      return false;
+    }
+
     const messaging = getMessaging(app);
 
     const tokenPromise = getToken(messaging, {
       serviceWorkerRegistration: registration,
-      vapidKey: import.meta.env.VITE_FIREBASE_VAPID_KEY,
+      vapidKey,
     });
 
-    // 8-Sekunden Timeout-Schutz
-    const timeoutPromise = new Promise<null>((_, reject) =>
-      setTimeout(() => reject(new Error('Timeout beim Abrufen des Push-Tokens.')), 8000)
-    );
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
-    const currentToken = await Promise.race([tokenPromise, timeoutPromise]);
+    // 8-Sekunden Timeout-Schutz
+    const timeoutPromise = new Promise<null>((_, reject) => {
+      timeoutId = setTimeout(() => {
+        reject(new Error('Timeout beim Abrufen des Push-Tokens.'));
+      }, 8000);
+    });
+
+    let currentToken: string | null;
+    try {
+      currentToken = await Promise.race([tokenPromise, timeoutPromise]);
+    } finally {
+      if (timeoutId !== undefined) {
+        clearTimeout(timeoutId);
+      }
+    }
 
     if (currentToken) {
       await updateDoc(doc(db, 'users', userId), {
@@ -51,6 +68,7 @@ export const requestAndSavePushToken = async (userId: string): Promise<boolean> 
     }
     return false;
   } catch (error) {
+    console.error('[pushNotification] Fehler beim Abrufen oder Speichern des Push-Tokens:', error);
     return false;
   }
 };
@@ -66,12 +84,12 @@ export const disablePushNotifications = async (userId: string): Promise<void> =>
       updatedAt: new Date().toISOString(),
     });
   } catch (error) {
-    // Stille Fehlerbehandlung
+    console.error('[pushNotification] Fehler beim Deaktivieren der Push-Benachrichtigungen:', error);
   }
 };
 
 /**
- * Ruft die sichere Cloud Function 'sendPushNotification' auf, 
+ * Ruft die sichere Cloud Function 'sendPushNotification' auf,
  * um eine Push-Benachrichtigung an ein geschlossenes Gerät zu senden.
  */
 export const sendDirectPushNotification = async ({
@@ -79,11 +97,13 @@ export const sendDirectPushNotification = async ({
   title,
   body,
   link,
+  rethrow = false,
 }: {
   targetUserId: string;
   title: string;
   body: string;
   link?: string;
+  rethrow?: boolean;
 }): Promise<void> => {
   try {
     const functions = getFunctions(app, 'europe-west1'); // Passe die Region bei Bedarf an
@@ -96,6 +116,9 @@ export const sendDirectPushNotification = async ({
       link: link || '/',
     });
   } catch (err) {
-    // Stille Fehlerbehandlung
+    console.error('[pushNotification] Fehler beim Senden der direkten Push-Benachrichtigung:', err);
+    if (rethrow) {
+      throw err;
+    }
   }
 };

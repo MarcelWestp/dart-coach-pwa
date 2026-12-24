@@ -60,6 +60,14 @@ export const sendNotificationIfEnabled = async ({
       return false; // Erinnerung vor Ablauf deaktiviert
     }
 
+    if (type === 'newPlayerRegistration' && settings.newPlayerRegistration === false) {
+      return false; // Benachrichtigungen über neue Spielerregistrierungen deaktiviert
+    }
+
+    if (type === 'newFeedback' && settings.newFeedback === false) {
+      return false; // Benachrichtigungen über neues Feedback deaktiviert
+    }
+
     if (type === 'confirm1v1Match' && !settings.confirm1v1Match) {
       return false; // 1v1 Match Bestätigungen deaktiviert
     }
@@ -81,10 +89,12 @@ export const sendNotificationIfEnabled = async ({
       title,
       body: message,
       link: link || '/',
+      rethrow: true,
     });
 
     return true;
   } catch (error) {
+    console.error('[notificationService] Fehler in sendNotificationIfEnabled:', error);
     return false;
   }
 };
@@ -116,8 +126,14 @@ export const notifyAllAdmins = async ({
       })
     );
 
-    await Promise.all(notificationPromises);
+    const results = await Promise.allSettled(notificationPromises);
+    const failedCount = results.filter((r) => r.status === 'rejected').length;
+    if (failedCount > 0) {
+      console.warn(
+        `[notificationService] ${failedCount} von ${results.length} Admin-Benachrichtigungen fehlgeschlagen.`
+      );
+    }
   } catch (error) {
-    // Stille Fehlerbehandlung
+    console.error('[notificationService] Fehler in notifyAllAdmins:', error);
   }
 };
